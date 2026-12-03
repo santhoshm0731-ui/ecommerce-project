@@ -22,6 +22,11 @@ class WishlistView(ModelViewSet):
             raise ValidationError({
                 "product": "This product is already in your wishlist."
             })
-
+        if not product.is_active:
+            raise ValidationError(
+                {
+                    "product": "This product is currently unavailable."
+                }
+            )
         serializer.save(customer=self.request.user)
 

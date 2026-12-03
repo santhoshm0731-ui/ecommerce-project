@@ -1,8 +1,11 @@
 import razorpay
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Model
 from rest_framework import status
 from rest_framework.response import Response
+
+from orders.models import Order
 from .models import Payment
 from .serializers import PaymentSerializer,CreatePaymentSerializer,VerifyPaymentSerializer
 from rest_framework.viewsets import ReadOnlyModelViewSet
@@ -26,37 +29,49 @@ class CreatePaymentView(APIView):
 
     def post(self,request):
         user=self.request.user
-        serializer=CreatePaymentSerializer(data=request.data,context={"request":request})
-        serializer.is_valid(raise_exception=True)
-        order_id=serializer.validated_data["order_id"]
-        order=user.orders.get(id=order_id)
-        if order.payment_method=="COD":
-            return Response(
-                {
-                    'message': "For cod no need of online payment"
-                },
-                status=status.HTTP_200_OK
-            )
-        client=razorpay.Client(auth=(settings.RAZORPAY_KEY_ID,
-                              settings.RAZORPAY_KEY_SECRET))
-        razorpay_order= client.order.create(
-            {
-            "amount":int(order.total_amount*100),
-            "currency": "INR",
-            "receipt": order.order_number
-            }
-        )
-        Payment.objects.create(
-            customer=user,
-            order=order,
-            razorpay_order_id=razorpay_order["id"],
-            amount=order.total_amount,
-            status="PENDING"
-        )
+        with transaction.atomic():
+            serializer = CreatePaymentSerializer(data=request.data, context={"request": request})
+            serializer.is_valid(raise_exception=True)
+            order_id = serializer.validated_data["order_id"]
+            order = user.orders.select_for_update().get(id=order_id)
+            if order.payment_method == "COD":
+                return Response(
+                    {
+                        'message': "For cod no need of online payment"
+                    },
+                    status=status.HTTP_200_OK
+                )
+            if order.status != 'PENDING':
+                return Response(
+                    {
+                        'message':"Invalid order"
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            payment=Payment.objects.select_for_update().select_related("order").filter(
+                customer=user,order=order,status="PENDING").first()
+            if payment is None:
+                client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID,
+                                               settings.RAZORPAY_KEY_SECRET))
+                razorpay_order = client.order.create(
+                    {
+                        "amount": int(order.total_amount * 100),
+                        "currency": "INR",
+                        "receipt": order.order_number
+                    }
+                )
+                razorpay_order_id = razorpay_order["id"]
+                payment = Payment.objects.create(
+                    customer=user,
+                    order=order,
+                    razorpay_order_id=razorpay_order_id,
+                    amount=order.total_amount,
+                    status="PENDING"
+                )
         return Response(
             {
-                'razorpay_order_id':razorpay_order['id'],
-                "amount":razorpay_order["amount"],
+                'razorpay_order_id':payment.razorpay_order_id,
+                "amount":int(payment.amount * 100),
                 "currency":"INR",
                 "key":settings.RAZORPAY_KEY_ID
             },

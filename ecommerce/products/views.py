@@ -1,3 +1,4 @@
+from django.db.models.aggregates import Min
 from rest_framework import status
 from rest_framework.permissions import AllowAny,IsAdminUser
 from rest_framework.response import Response
@@ -135,7 +136,7 @@ class ProductView(ModelViewSet):
     filter_backends = [SearchFilter, OrderingFilter]
     pagination_class = ProductPagination
     search_fields = ["name", "description"]
-    ordering_fields = ["price", "name", "created_at"]
+    ordering_fields = ["min_price", "name", "created_at"]
     ordering = ["-created_at"]
 
     def get_permissions(self):
@@ -147,23 +148,17 @@ class ProductView(ModelViewSet):
         subcategory_id = self.request.query_params.get("subcategory")
         user = self.request.user
 
-        if user.is_authenticated and user.is_staff:
-            if subcategory_id:
-                return Product.objects.filter(
-                    subcategory=subcategory_id
-                )
+        queryset = Product.objects.annotate(
+            min_price=Min("variants__price")
+        ).prefetch_related("variants", "images")
 
-            return Product.objects.all()
+        if not (user.is_authenticated and user.is_staff):
+            queryset = queryset.filter(is_active=True)
 
         if subcategory_id:
-            return Product.objects.filter(
-                is_active=True,
-                subcategory=subcategory_id
-            )
+            queryset = queryset.filter(subcategory=subcategory_id)
 
-        return Product.objects.filter(
-            is_active=True
-        )
+        return queryset
 
 
 class ProductVariantView(ModelViewSet):

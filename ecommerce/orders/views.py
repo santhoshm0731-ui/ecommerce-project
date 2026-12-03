@@ -1,6 +1,7 @@
 from decimal import Decimal
 import uuid
 from django.conf import settings
+from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.status import HTTP_201_CREATED,HTTP_400_BAD_REQUEST,HTTP_200_OK
 
@@ -8,7 +9,7 @@ from payments.models import Payment
 from products.models import ProductVariant
 from .models import Order,OrderItem
 from .serializers import OrderSerializer,OrderItemSerializer,CheckoutSerializer,OrderCancelSerializer,AdminOrderSerializer
-from rest_framework.viewsets import ModelViewSet
+from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from rest_framework.permissions import IsAuthenticated,IsAdminUser
 from cart.models import Cart,CartItem
 from rest_framework.exceptions import ValidationError
@@ -16,7 +17,7 @@ from rest_framework.views import APIView
 from django.db import transaction
 import razorpay
 
-class OrderView(ModelViewSet):
+class OrderView(ReadOnlyModelViewSet):
     serializer_class = OrderSerializer
     permission_classes = [IsAuthenticated]
     http_method_names = ["get","head", "options"]
@@ -27,7 +28,7 @@ class OrderView(ModelViewSet):
             Order.objects.filter(customer=user)
         )
 
-class OrderItemView(ModelViewSet):
+class OrderItemView(ReadOnlyModelViewSet):
     serializer_class = OrderItemSerializer
     permission_classes = [IsAuthenticated]
     http_method_names = ["get","head", "options"]
@@ -120,70 +121,82 @@ class CheckoutView(APIView):
 
 class OrderCancelView(APIView):
     permission_classes = [IsAuthenticated]
-    def post(self,request):
+
+    def post(self, request):
         refund_id = None
         refund_amount = None
-        user=request.user
-        serializer=OrderCancelSerializer(data=request.data,context={"request":request})
+        user = request.user
+        serializer = OrderCancelSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
-        order_id=serializer.validated_data['order_id']
-        with transaction.atomic():
-             order=Order.objects.select_for_update().filter(customer=user,id=order_id).first()
-             if order.status not in ["CONFIRMED","PENDING"]:
-                 return Response({
-                     "message":"Sorry you are not allowed to cancel order now"
-                 },
-                status=HTTP_400_BAD_REQUEST
-                 )
-             variants=list(OrderItem.objects.filter(order=order_id).select_related("product_variant"))
-             variant_ids= [variant.product_variant.id for variant in variants]
-             inventory=ProductVariant.objects.select_for_update().in_bulk(variant_ids)
-             for item in variants:
-                 variant=inventory[item.product_variant.id]
-                 variant.stock+=item.quantity
-             ProductVariant.objects.bulk_update(inventory.values(),["stock"])
-             order.status = 'CANCELLED'
-             if order.payment_method == 'ONLINE':
-                 payment=order.payments.select_for_update().filter(status="SUCCESS").first()
-                 if payment:
-                     payment.status = "REFUND_INITIATED"
-                     payment.save(update_fields=["status"])
-                     refund_id=payment.razorpay_payment_id
-                     refund_amount=int(payment.amount*100)
+        order_id = serializer.validated_data["order_id"]
 
-             order.save(update_fields=['status'])
-        if refund_id:
-            client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
-            try:
-                client.payment.refund(
-                    refund_id,
-                    {"amount": refund_amount}
+        with transaction.atomic():
+            order = Order.objects.select_for_update().filter(customer=user, id=order_id).first()
+            if not order or order.status not in ["CONFIRMED", "PENDING"]:
+                return Response(
+                    {"message": "Sorry, you are not allowed to cancel this order now."},
+                    status=HTTP_400_BAD_REQUEST,
                 )
-                with transaction.atomic():
-                    refund = Payment.objects.select_for_update().select_related("order").filter(
-                        status__in=["SUCCESS", "REFUND_INITIATED"], razorpay_payment_id=refund_id).first()
-                    refund.status = 'REFUNDED'
-                    refund.save(update_fields=["status"])
+
+            variants = list(
+                OrderItem.objects.filter(order=order.id).select_related("product_variant")
+            )
+            variant_ids = [item.product_variant.id for item in variants]
+            inventory = ProductVariant.objects.select_for_update().in_bulk(variant_ids)
+            for item in variants:
+                variant = inventory[item.product_variant.id]
+                variant.stock += item.quantity
+            ProductVariant.objects.bulk_update(inventory.values(), ["stock"])
+
+            order.status = "CANCELLED"
+            if order.payment_method == "ONLINE":
+                payment = order.payments.select_for_update().filter(status="SUCCESS").first()
+                if payment:
+                    payment.status = "REFUND_INITIATED"
+                    payment.save(update_fields=["status"])
+                    refund_id = payment.razorpay_payment_id
+                    refund_amount = int(payment.amount * 100)
+
+            order.save(update_fields=["status"])
+
+        if refund_id:
+            client = razorpay.Client(
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
+            )
+            try:
+                client.payment.refund(refund_id, {"amount": refund_amount})
+            except Exception:
                 return Response(
                     {
-                    "message": "Order cancelled and refund processed successfully"
+                        "message": "Order cancelled, but automatic refund failed. Our team will process your refund shortly."
                     },
-                    status=HTTP_200_OK
-                )
-            except razorpay.errors.BadRequestError:
-             return Response(
-                   {
-                        "message": "Something went wrong"
-                    },
-                    status=HTTP_400_BAD_REQUEST
+                    status=status.HTTP_502_BAD_GATEWAY,
                 )
 
+            with transaction.atomic():
+                refund = (
+                    Payment.objects.select_for_update()
+                    .filter(
+                        status__in=["SUCCESS", "REFUND_INITIATED"],
+                        razorpay_payment_id=refund_id,
+                    )
+                    .first()
+                )
+                if refund is not None:
+                    refund.status = "REFUNDED"
+                    refund.save(update_fields=["status"])
+
+            return Response(
+                {"message": "Order cancelled and refund processed successfully."},
+                status=HTTP_200_OK,
+            )
+
         return Response(
-            {
-                "message":"Order cancelled successfully"
-            },
-            status=HTTP_200_OK
+            {"message": "Order cancelled successfully."},
+            status=HTTP_200_OK,
         )
+
+
 
 class AdminOrderView(ModelViewSet):
     serializer_class = AdminOrderSerializer

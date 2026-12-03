@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import models
 from django.utils import timezone
 from orders.models import Order
@@ -13,6 +15,7 @@ status=[
 ]
 
 class Payment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     customer=models.ForeignKey(
         settings.AUTH_USER_MODEL,
         related_name="payments",
@@ -29,7 +32,7 @@ class Payment(models.Model):
         blank=False
     )
     razorpay_payment_id=models.CharField(
-        max_length=300,
+        max_length=100,
         unique=True,
         null=True,
         blank=True
