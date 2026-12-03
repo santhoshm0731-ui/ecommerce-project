@@ -1,5 +1,3 @@
-import email
-
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
@@ -15,11 +13,10 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields=['email','phone','password','first_name','last_name']
 
-    def validated_email(self,value):
-        value=value.lower().strip()
-        if email is None:
-            raise serializers.ValidationError("Email is required")
-        return value
+    def validate_email(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Email is required.")
+        return value.lower().strip()
 
     def validate_first_name(self,value):
         value=value.strip()
