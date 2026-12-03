@@ -2,7 +2,6 @@ import uuid
 
 from django.contrib.auth.models import AbstractUser,BaseUserManager
 from django.db import models
-from django.db.models import constraints, Q
 
 types=[
     ('home','home'),
@@ -75,15 +74,6 @@ class Address(models.Model):
     state=models.CharField(max_length=100)
     country=models.CharField(max_length=100)
     is_default = models.BooleanField(default=False)
-
-    class Meta:
-        constraints=[
-            constraints.UniqueConstraint(
-            fields=['customer'],
-            condition=Q(is_default=True),
-            name="one_default_address_per_customer"
-             )
-        ]
 
     def __str__(self):
         return self.street
