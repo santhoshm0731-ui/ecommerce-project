@@ -107,6 +107,7 @@ DATABASES = {
         'CONN_MAX_AGE': 60,
         'OPTIONS': {
             'charset': 'utf8mb4',
+            'ssl': {'ssl_mode': 'REQUIRED'},
         },
     }
 }
