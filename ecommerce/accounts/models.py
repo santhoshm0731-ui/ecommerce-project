@@ -52,7 +52,6 @@ class UserManager(BaseUserManager):
 
 class User(AbstractUser):
     username = None
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=10, unique=True)
 
@@ -65,7 +64,6 @@ class User(AbstractUser):
         return self.email
 
 class Address(models.Model):
-    id= models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     customer=models.ForeignKey(User,on_delete=models.CASCADE,related_name="addresses")
     home_no=models.CharField(max_length=4)
     building_name=models.CharField(max_length=100)

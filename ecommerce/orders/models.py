@@ -19,7 +19,6 @@ class Order(models.Model):
         ("ONLINE", "online"),
         ("COD", "cod")
     ]
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     customer = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         related_name="orders",
