@@ -12,5 +12,4 @@ urlpatterns=[
     path('admin-test/', AdminTestView.as_view(), name='test'),
     path('addresses/', AddressView.as_view(), name='my-address'),
     path('addresses/<int:address_id>/', AddressView.as_view(), name='update_address'),
-
 ]
